@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tigistu’s Card Room</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #f3f4f6; font-family: sans-serif; }
+        .card { background: white; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); padding: 1.5rem; margin-bottom: 1rem; }
+        input[type="checkbox"] { transform: scale(1.5); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo } = React;
+
+        function App() {
+            const [players, setPlayers] = useState(() => JSON.parse(localStorage.getItem('players')) || []);
+            const [rounds, setRounds] = useState(() => JSON.parse(localStorage.getItem('rounds')) || []);
+            const [topups, setTopups] = useState(() => JSON.parse(localStorage.getItem('topups')) || []);
+            const [stake, setStake] = useState(50);
+            
+            const [newName, setNewName] = useState('');
+            const [newInitial, setNewInitial] = useState(400);
+            const [winnerName, setWinnerName] = useState('');
+            const [activePlayers, setActivePlayers] = useState([]);
+            const [isJokerWin, setIsJokerWin] = useState(false);
+
+            useEffect(() => {
+                localStorage.setItem('players', JSON.stringify(players));
+                localStorage.setItem('rounds', JSON.stringify(rounds));
+                localStorage.setItem('topups', JSON.stringify(topups));
+            }, [players, rounds, topups]);
+
+            const gameStats = useMemo(() => {
+                const stats = players.reduce((acc, p) => {
+                    acc[p.name] = { current: p.initial, totalAdded: p.initial, streak: 0 };
+                    return acc;
+                }, {});
+
+                // Add Top-ups first
+                topups.forEach(t => {
+                    if(stats[t.name]) {
+                        stats[t.name].current += t.amount;
+                        stats[t.name].totalAdded += t.amount;
+                    }
+                });
+
+                // Subtract/Add Round results
+                rounds.forEach(r => {
+                    r.participants.forEach(pName => {
+                        if (pName === r.winner) {
+                            stats[pName].current += r.totalGained;
+                            stats[pName].streak += 1;
+                        } else {
+                            stats[pName].current -= r.deduction;
+                            stats[pName].streak = 0;
+                        }
+                        if (stats[pName].streak >= 3) stats[pName].streak = 0;
+                    });
+                });
+                return stats;
+            }, [players, rounds, topups]);
+
+            const addPlayer = (e) => {
+                e.preventDefault();
+                if (players.length >= 6) return alert("Max 6 players allowed");
+                if (players.find(p => p.name.toLowerCase() === newName.toLowerCase())) return alert("Name exists");
+                setPlayers([...players, { name: newName, initial: Number(newInitial) }]);
+                setNewName('');
+            };
+
+            const handleTopUp = (playerName) => {
+                const amount = prompt(`How much money is ${playerName} adding to the table?`, "400");
+                if (amount && !isNaN(amount)) {
+                    setTopups([...topups, { name: playerName, amount: Number(amount), time: new Date().toLocaleTimeString() }]);
+                }
+            };
+
+            const toggleParticipant = (name) => {
+                if (activePlayers.includes(name)) {
+                    setActivePlayers(activePlayers.filter(n => n !== name));
+                } else if (activePlayers.length < 4) {
+                    setActivePlayers([...activePlayers, name]);
+                } else {
+                    alert("Only 4 players per round!");
+                }
+            };
+
+            const addRound = () => {
+                if (!winnerName || activePlayers.length < 2) return alert("Select winner and players");
+                
+                const currentStreak = gameStats[winnerName].streak;
+                let multiplier = 1;
+                let type = "Normal";
+
+                if (currentStreak === 2) { multiplier = 2; type = "Streak Double"; }
+                if (isJokerWin) { multiplier *= 2; type = isJokerWin && currentStreak === 2 ? "QUADRUPLE (Streak+Joker)" : "Joker Double"; }
+
+                const deduction = stake * multiplier;
+                const totalGained = deduction * (activePlayers.length - 1);
+
+                const newRound = {
+                    id: Date.now(),
+                    winner: winnerName,
+                    participants: activePlayers,
+                    deduction,
+                    totalGained,
+                    type,
+                    balancesAtTime: activePlayers.map(p => ({
+                        name: p,
+                        bal: gameStats[p].current + (p === winnerName ? totalGained : -deduction)
+                    }))
+                };
+
+                setRounds([...rounds, newRound]);
+                setIsJokerWin(false);
+            };
+
+            return (
+                <div className="max-w-7xl mx-auto p-4">
+                    <header className="flex flex-col md:flex-row justify-between items-center mb-6 bg-slate-800 text-white p-6 rounded-xl shadow-lg gap-4">
+                        <h1 className="text-3xl font-black tracking-tighter uppercase">Tigistu's Card Game</h1>
+                        <button onClick={() => confirm("Reset all data?") && (setPlayers([]), setRounds([]), setTopups([]))} className="bg-red-600 px-6 py-2 rounded-lg font-bold">New Session</button>
+                    </header>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        
+                        {/* LEFT SIDE: ACTIVE PLAYERS & CONTROLS */}
+                        <div className="lg:col-span-5 space-y-6">
+                            
+                            <div className="card">
+                                <h2 className="text-xl font-bold mb-4 border-b pb-2 flex justify-between">
+                                    <span>Players</span>
+                                    <span className="text-sm text-gray-400 font-normal">{players.length}/6 added</span>
+                                </h2>
+                                
+                                {players.length < 6 && (
+                                    <form onSubmit={addPlayer} className="flex gap-2 mb-6">
+                                        <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Name" className="border p-3 rounded-lg w-1/2 focus:ring-2 ring-blue-500 outline-none" required />
+                                        <input type="number" value={newInitial} onChange={e => setNewInitial(e.target.value)} className="border p-3 rounded-lg w-1/4" required />
+                                        <button className="bg-blue-600 text-white px-4 rounded-lg font-bold w-1/4">ADD</button>
+                                    </form>
+                                )}
+
+                                <div className="space-y-3">
+                                    {players.map(p => (
+                                        <div key={p.name} className="flex justify-between items-center p-3 bg-gray-50 rounded-xl border-2 border-transparent hover:border-blue-200 transition">
+                                            <div className="flex-1">
+                                                <span className="font-bold text-lg block leading-tight">{p.name}</span>
+                                                <span className="text-xs font-medium text-gray-500 uppercase tracking-widest">In: {gameStats[p.name].totalAdded}</span>
+                                            </div>
+                                            <div className="text-right flex items-center gap-4">
+                                                <div>
+                                                    <div className={`text-xl font-mono font-black ${gameStats[p.name].current < 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                                                        {gameStats[p.name].current}
+                                                    </div>
+                                                    <div className={`text-xs font-bold ${gameStats[p.name].current - gameStats[p.name].totalAdded >= 0 ? 'text-green-600' : 'text-red-400'}`}>
+                                                        P/L: {gameStats[p.name].current - gameStats[p.name].totalAdded}
+                                                    </div>
+                                                </div>
+                                                <button onClick={() => handleTopUp(p.name)} className="bg-emerald-100 text-emerald-700 p-2 rounded-lg font-bold text-xs hover:bg-emerald-200 uppercase">Top Up</button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="card border-l-8 border-blue-600">
+                                <h2 className="text-xl font-bold mb-4">Record Round</h2>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-xs font-black text-gray-400 uppercase mb-2">1. Who is playing? (Select up to 4)</label>
+                                        <div className="grid grid-cols-2 gap-2">
+                                            {players.map(p => (
+                                                <button key={p.name} onClick={() => toggleParticipant(p.name)} className={`p-3 rounded-lg font-bold border-2 transition ${activePlayers.includes(p.name) ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-gray-200 text-gray-500'}`}>
+                                                    {p.name}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+
+                                    {activePlayers.length >= 2 && (
+                                        <>
+                                            <div>
+                                                <label className="block text-xs font-black text-gray-400 uppercase mb-2">2. Who won?</label>
+                                                <select value={winnerName} onChange={e => setWinnerName(e.target.value)} className="w-full p-4 border-2 rounded-xl text-lg font-bold bg-white">
+                                                    <option value="">-- Select Winner --</option>
+                                                    {activePlayers.map(n => <option key={n} value={n}>{n}</option>)}
+                                                </select>
+                                            </div>
+
+                                            <div className="flex gap-4 items-center bg-yellow-50 p-4 rounded-xl border border-yellow-200">
+                                                <input type="checkbox" id="joker" checked={isJokerWin} onChange={e => setIsJokerWin(e.target.checked)} className="cursor-pointer" />
+                                                <label htmlFor="joker" className="font-bold text-yellow-900 cursor-pointer">Win with Joker (Double Win)</label>
+                                            </div>
+
+                                            <button onClick={addRound} className="w-full bg-blue-600 text-white py-5 rounded-2xl font-black text-2xl shadow-xl active:scale-95 transition">SAVE ROUND</button>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* RIGHT SIDE: HISTORY */}
+                        <div className="lg:col-span-7 space-y-6">
+                            <div className="card p-0 overflow-hidden">
+                                <div className="bg-slate-100 p-4 border-b flex justify-between items-center">
+                                    <h2 className="font-black uppercase text-slate-600">Round History</h2>
+                                    <div className="text-xs font-bold text-slate-400">Total Rounds: {rounds.length}</div>
+                                </div>
+                                <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
+                                    <table className="w-full">
+                                        <thead className="bg-slate-50 text-slate-400 text-[10px] uppercase tracking-tighter border-b">
+                                            <tr>
+                                                <th className="p-4">#</th>
+                                                <th className="p-4">Winner</th>
+                                                <th className="p-4">Gain</th>
+                                                <th className="p-4">Participants & Balances</th>
+                                                <th className="p-4"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="divide-y">
+                                            {[...rounds].reverse().map((r, idx) => (
+                                                <tr key={r.id} className="hover:bg-blue-50/30">
+                                                    <td className="p-4 font-mono text-gray-300">#{rounds.length - idx}</td>
+                                                    <td className="p-4">
+                                                        <span className="font-black text-blue-700 block">{r.winner}</span>
+                                                        <span className="text-[10px] font-bold text-orange-500 bg-orange-50 px-1 rounded uppercase tracking-tighter">{r.type}</span>
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <div className="text-emerald-600 font-black">+{r.totalGained}</div>
+                                                        <div className="text-[10px] text-gray-400">Stake: {r.deduction}</div>
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <div className="flex flex-wrap gap-1">
+                                                            {r.balancesAtTime.map(b => (
+                                                                <span key={b.name} className="text-[10px] bg-white border px-1.5 py-0.5 rounded shadow-sm">
+                                                                    <span className="font-bold">{b.name}</span>: {b.bal}
+                                                                </span>
+                                                            ))}
+                                                        </div>
+                                                    </td>
+                                                    <td className="p-4">
+                                                        <button onClick={() => confirm("Delete round?") && setRounds(rounds.filter(rd => rd.id !== r.id))} className="text-gray-300 hover:text-red-500 transition">✕</button>
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            {/* TOP UP HISTORY */}
+                            {topups.length > 0 && (
+                                <div className="card bg-emerald-50 border border-emerald-100">
+                                    <h3 className="font-bold text-emerald-800 mb-3 text-sm uppercase">Refill/Top-up History</h3>
+                                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+                                        {topups.map((t, i) => (
+                                            <div key={i} className="bg-white p-2 rounded border border-emerald-200 text-xs shadow-sm">
+                                                <span className="font-bold">{t.name}</span> added <span className="font-black text-emerald-600">{t.amount}</span>
+                                                <div className="text-[9px] text-gray-400">{t.time}</div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
